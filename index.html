@@ -88,7 +88,7 @@ h3.sh{font-size:17px;font-weight:900;margin:22px 0 10px}
 </head>
 <body>
 <header><div class="hd">
-  <h1>لوحة إدارة المطعم</h1>
+  <h1>لوحة إدارة المطعم <small id="cloudSt" style="font-size:12px;font-weight:700;margin-inline-start:8px;color:#c9bfb5">☁️ غير مربوطة</small></h1>
   <div class="row" style="margin:0">
     <button class="hb" onclick="togglePreview()">معاينة مباشرة</button>
     <a class="hb" href="index.html" target="_blank" rel="noopener">فتح صفحة العملاء ↗</a>
@@ -167,6 +167,29 @@ h3.sh{font-size:17px;font-weight:900;margin:22px 0 10px}
 
     <!-- الإعدادات -->
     <section id="s-settings" style="display:none">
+      <div class="panel" style="background:#f0f9ff;border-color:#bae6fd;margin-bottom:18px">
+        <h3 style="font-size:16px;margin-bottom:4px">☁️ السحابة — المزامنة التلقائية بين الإدارة وتطبيق العملاء</h3>
+        <p class="hint" style="margin-bottom:8px">بعد الربط: أي تعديل تعمله هنا يظهر عند كل العملاء تلقائيًا، وأي أوردر جديد يوصل لك هنا فورًا.</p>
+        <label class="l" style="margin-top:4px">رابط السحابة (Firebase Realtime Database)</label>
+        <input id="setCloud" dir="ltr" placeholder="https://اسم-مشروعك-default-rtdb.firebaseio.com" />
+        <div class="row" style="margin-top:8px">
+          <button class="btn btn-p" onclick="cloudConnect()">حفظ وربط</button>
+          <button class="btn btn-s" onclick="cloudPushAll(true)">رفع بياناتي الآن</button>
+          <button class="btn btn-i" onclick="cloudPullAll(true)">تحميل من السحابة</button>
+          <button class="btn btn-d" onclick="cloudDisconnect()">فصل</button>
+        </div>
+        <div id="cloudMsg" class="hint" style="font-weight:700"></div>
+        <label class="l">رابط تطبيق العملاء الجاهز (انسخه وأرسله للعملاء)</label>
+        <div class="row" style="margin-bottom:4px"><input id="custLink" dir="ltr" readonly /><button class="btn" onclick="custLink.select();document.execCommand('copy');toast('تم نسخ الرابط')">نسخ</button></div>
+        <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800;font-size:13.5px">كيف أحصل على رابط السحابة؟ (مجاني - دقيقتين)</summary>
+          <ol class="hint" style="padding-inline-start:20px;line-height:2">
+            <li>افتح <b dir="ltr">console.firebase.google.com</b> وسجّل بحساب Google ثم اضغط <b>Create a project</b>.</li>
+            <li>من القائمة الجانبية: <b>Build ← Realtime Database ← Create Database</b> (اختر أي موقع).</li>
+            <li>اختر <b>Start in test mode</b> ثم Enable.</li>
+            <li>افتح تبويب <b>Rules</b> وضع بدل المحتوى: <code dir="ltr">{"rules":{".read":true,".write":true}}</code> ثم Publish (حتى لا ينتهي الاختبار بعد 30 يوم).</li>
+            <li>انسخ الرابط الظاهر أعلى صفحة Data (يبدأ بـ https وينتهي بـ firebasedatabase.app أو firebaseio.com) والصقه في الخانة أعلاه ثم اضغط <b>حفظ وربط</b>.</li>
+          </ol></details>
+      </div>
       <div class="g2">
         <div><label class="l">اسم المطعم</label><input id="setName" /></div>
         <div><label class="l">رقم واتساب استقبال الأوردرات (بصيغة دولية)</label><input id="setWa" /></div>
@@ -390,6 +413,119 @@ const $ = id => document.getElementById(id);
 let tST;
 function toast(m) { const t = $("toast"); t.textContent = m; t.classList.add("on"); clearTimeout(tST); tST = setTimeout(() => t.classList.remove("on"), 2200); }
 
+
+/* ===== السحابة: مزامنة تلقائية (Firebase Realtime Database عبر REST) ===== */
+const CLOUD_KEY = "enjoy_cloud_url", CLOUD_IMGS = "enjoy_cloud_imgs";
+let cloudUrl = (localStorage.getItem(CLOUD_KEY) || "").trim();
+const normCloud = u => { u = String(u || "").trim().replace(/\.json$/, "").replace(/\/+$/, ""); if (u && !/^https?:\/\//.test(u)) u = "https://" + u; return u; };
+const cu = p => `${cloudUrl}/${p}.json`;
+async function cReq(p, method = "GET", body) {
+  const r = await fetch(cu(p), { method, body: body === undefined ? undefined : JSON.stringify(body), cache: "no-store" });
+  if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "صلاحيات القاعدة مقفلة (راجع Rules)" : "خطأ " + r.status);
+  return r.json();
+}
+function cloudStatus(t, ok) { const e = $("cloudSt"); if (e) { e.textContent = t; e.style.color = ok === true ? "#86efac" : ok === false ? "#fca5a5" : "#c9bfb5"; } }
+function cloudMsg(t) { const e = $("cloudMsg"); if (e) e.textContent = t || ""; }
+function custLinkUpdate() {
+  const e = $("custLink"); if (!e) return;
+  e.value = cloudUrl ? new URL("index.html", location.href).href.split("?")[0] + "?cloud=" + encodeURIComponent(cloudUrl) : "";
+}
+const cloudSettings = () => { const s = { ...settings }; delete s.adminPassword; return s; };
+const getUp = () => { try { return JSON.parse(localStorage.getItem(CLOUD_IMGS)) || []; } catch (e) { return []; } };
+async function imgToCloudData(blob) {
+  const bmp = await createImageBitmap(blob);
+  const s = Math.min(1, 720 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.8);
+}
+let pushT = null, pushBusy = false, pushAgain = false, lastWrite = 0;
+function schedulePush() { if (!cloudUrl) return; cloudStatus("☁️ بانتظار الحفظ…"); clearTimeout(pushT); pushT = setTimeout(() => cloudPushAll(false), 900); }
+async function cloudPushAll(manual) {
+  if (!cloudUrl) return manual && cloudMsg("اكتب رابط السحابة أولًا ثم اضغط حفظ وربط.");
+  if (pushBusy) { pushAgain = true; return; }
+  pushBusy = true; lastWrite = Date.now(); cloudStatus("☁️ جارٍ الرفع…");
+  try {
+    // 1) الصور الجديدة
+    const up = new Set(getUp()), used = new Set();
+    for (const it of menuItems) {
+      if (!it.image || !it.image.startsWith("idb:")) continue;
+      const key = it.image.slice(4); used.add(key);
+      if (up.has(key)) continue;
+      const b = await idbGet(key); if (!b) continue;
+      await cReq("images/" + key, "PUT", await imgToCloudData(b)); up.add(key);
+      cloudStatus(`☁️ رفع الصور… (${up.size})`);
+    }
+    // 2) المنيو والإعدادات (تُحفظ كنص JSON حتى لا تضيع القوائم الفارغة)
+    await cReq("menu", "PUT", JSON.stringify(menuItems));
+    await cReq("settings", "PUT", JSON.stringify(cloudSettings()));
+    // 3) تنظيف الصور التي لم تعد مستخدمة
+    for (const k of [...up]) if (!used.has(k)) { try { await cReq("images/" + k, "DELETE"); } catch (e) {} up.delete(k); }
+    localStorage.setItem(CLOUD_IMGS, JSON.stringify([...up]));
+    // 4) الأوردرات المحلية القديمة (مرة واحدة عند أول ربط)
+    const loc = ordersLog.filter(o => !o.id);
+    if (loc.length) {
+      const m = {}; loc.forEach((o, i) => { o.id = "L" + (o.ts || i) + "-" + String(o.orderNumber).replace(/[^\w-]/g, ""); m[o.id] = o; });
+      await cReq("orders", "PATCH", m); localStorage.setItem(KEYS.ORDERS, JSON.stringify(ordersLog));
+    }
+    cloudStatus("☁️ متزامن ✓ " + new Date().toLocaleTimeString("ar-EG", { hour: "2-digit", minute: "2-digit" }), true);
+    if (manual) cloudMsg("✓ تم رفع المنيو والإعدادات والصور للسحابة.");
+  } catch (e) {
+    cloudStatus("☁️ فشل المزامنة", false);
+    if (manual) cloudMsg("تعذّر الرفع: " + e.message);
+  }
+  pushBusy = false;
+  if (pushAgain) { pushAgain = false; schedulePush(); }
+}
+async function cloudPullAll(manual) {
+  if (!cloudUrl) return manual && cloudMsg("اكتب رابط السحابة أولًا ثم اضغط حفظ وربط.");
+  if (manual && !confirm("سيتم استبدال المنيو والإعدادات الحالية على هذا الجهاز بما في السحابة. متابعة؟")) return;
+  try {
+    const [mr, sr] = await Promise.all([cReq("menu"), cReq("settings")]);
+    const m = typeof mr === "string" ? JSON.parse(mr) : null, s = typeof sr === "string" ? JSON.parse(sr) : null;
+    if (!Array.isArray(m)) return manual && cloudMsg("لا توجد بيانات في السحابة بعد. اضغط «رفع بياناتي الآن».");
+    menuItems = m; if (s) settings = { ...defaultSettings, ...s, adminPassword: settings.adminPassword };
+    localStorage.setItem(KEYS.MENU, JSON.stringify(menuItems)); localStorage.setItem(KEYS.SETTINGS, JSON.stringify(settings));
+    localStorage.setItem(CLOUD_IMGS, JSON.stringify([...new Set(menuItems.filter(i => (i.image || "").startsWith("idb:")).map(i => i.image.slice(4)))]));
+    updateKPIs(); fillCatFilters(); renderItems(); loadSettingsForm();
+    cloudStatus("☁️ متزامن ✓", true); if (manual) cloudMsg("✓ تم تحميل البيانات من السحابة.");
+  } catch (e) { cloudStatus("☁️ فشل المزامنة", false); if (manual) cloudMsg("تعذّر التحميل: " + e.message); }
+}
+async function cloudConnect() {
+  const u = normCloud($("setCloud").value);
+  if (!u) return cloudMsg("الصق رابط السحابة أولًا.");
+  cloudMsg("جارٍ الاتصال…");
+  try {
+    const r = await fetch(u + "/menu.json", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "صلاحيات القاعدة مقفلة — عدّل Rules كما في الشرح" : "الرابط غير صحيح أو القاعدة غير موجودة (" + r.status + ")");
+    const has = (await r.json()) != null;
+    cloudUrl = u; localStorage.setItem(CLOUD_KEY, u); custLinkUpdate();
+    if (has && confirm("السحابة فيها بيانات محفوظة بالفعل.\n\nموافق = تحميلها هنا\nإلغاء = رفع بيانات هذا الجهاز فوقها")) await cloudPullAll(false);
+    else await cloudPushAll(false);
+    startCloudPoll(); cloudMsg("✓ تم الربط. من الآن كل تعديل يُرفع تلقائيًا، وتقدر تنسخ رابط العملاء من الأسفل.");
+  } catch (e) { cloudStatus("☁️ غير مربوطة", false); cloudMsg("فشل الربط: " + (e.message === "Failed to fetch" ? "تعذّر الوصول للإنترنت أو الرابط" : e.message)); }
+}
+function cloudDisconnect() {
+  cloudUrl = ""; localStorage.removeItem(CLOUD_KEY); clearInterval(pollT); pollT = null;
+  $("setCloud").value = ""; custLinkUpdate(); cloudStatus("☁️ غير مربوطة"); cloudMsg("تم الفصل. البيانات تعود للحفظ على هذا الجهاز فقط.");
+}
+/* الأوردرات: السحابة هي المرجع، ونسحبها كل 6 ثوانٍ */
+let pollT = null, knownOrders = -1;
+async function pullOrders() {
+  if (!cloudUrl || Date.now() - lastWrite < 3000) return;
+  try {
+    const o = await cReq("orders");
+    const list = Object.entries(o || {}).map(([id, v]) => ({ ...v, id })).sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    if (JSON.stringify(list) === JSON.stringify(ordersLog)) return;
+    if (knownOrders >= 0 && list.length > knownOrders) toast("🔔 أوردر جديد وصل!");
+    knownOrders = list.length; ordersLog = list;
+    localStorage.setItem(KEYS.ORDERS, JSON.stringify(ordersLog));
+    updateKPIs(); if ($("s-orders").style.display !== "none") renderOrders();
+  } catch (e) {}
+}
+function startCloudPoll() { clearInterval(pollT); knownOrders = ordersLog.length; pullOrders(); pollT = setInterval(pullOrders, 6000); }
+window.addEventListener("online", () => { if (cloudUrl) { schedulePush(); pullOrders(); } });
+
 window.addEventListener("storage", e => {
   if (e.key === KEYS.ORDERS) { try { ordersLog = JSON.parse(e.newValue) || []; } catch (x) {} updateKPIs(); if ($("s-orders").style.display !== "none") renderOrders(); }
 });
@@ -415,7 +551,7 @@ function switchTab(t) {
 }
 
 /* ===== المنيو ===== */
-function saveMenu() { localStorage.setItem(KEYS.MENU, JSON.stringify(menuItems)); updateKPIs(); }
+function saveMenu() { localStorage.setItem(KEYS.MENU, JSON.stringify(menuItems)); updateKPIs(); schedulePush(); }
 function allCats() { const s = new Set([...settings.categories.map(c => c.name), ...menuItems.map(i => i.category)]); return [...s]; }
 function fillCatFilters() {
   const cur = $("fc").value;
@@ -569,11 +705,11 @@ function delCat(i) {
 function addCat() { settings.categories.push({ name: "قسم جديد", icon: "🍴" }); renderUI(); }
 function addPromo() { settings.promos.push({ title: "عرض جديد", text: "اكتب تفاصيل العرض", chip: "اطلب الآن", color: "red", link: "cart" }); renderUI(); }
 function addExtra() { settings.extras.push({ name: "إضافة جديدة", price: 10 }); renderUI(); }
-function saveSettings(msg) { localStorage.setItem(KEYS.SETTINGS, JSON.stringify(settings)); fillCatFilters(); toast(msg || "تم الحفظ"); }
+function saveSettings(msg) { localStorage.setItem(KEYS.SETTINGS, JSON.stringify(settings)); fillCatFilters(); toast(msg || "تم الحفظ"); schedulePush(); }
 
 /* ===== الأوردرات ===== */
 function renderOrders() {
-  try { ordersLog = JSON.parse(localStorage.getItem(KEYS.ORDERS)) || []; } catch (e) {}
+  if (!cloudUrl) { try { ordersLog = JSON.parse(localStorage.getItem(KEYS.ORDERS)) || []; } catch (e) {} } else pullOrders();
   updateKPIs();
   const f = $("os").value;
   const list = ordersLog.filter(o => f === "الكل" || (o.status || "جديد") === f);
@@ -585,8 +721,17 @@ function renderOrders() {
       <div style="margin-top:10px"><select style="max-width:220px" onchange="updateOrderStatus(${idx},this.value)">${["جديد", "قيد التجهيز", "تم التسليم"].map(s => `<option ${((o.status || "جديد") === s) ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>`;
   }).join("") : `<p class="hint">لا توجد أوردرات مطابقة حاليًا.</p>`;
 }
-function updateOrderStatus(i, s) { if (ordersLog[i]) { ordersLog[i].status = s; localStorage.setItem(KEYS.ORDERS, JSON.stringify(ordersLog)); } }
-function clearOrders() { if (!confirm("هل تريد مسح سجل الأوردرات بالكامل؟")) return; ordersLog = []; localStorage.setItem(KEYS.ORDERS, "[]"); renderOrders(); }
+function updateOrderStatus(i, s) {
+  const o = ordersLog[i]; if (!o) return;
+  o.status = s; localStorage.setItem(KEYS.ORDERS, JSON.stringify(ordersLog));
+  if (cloudUrl && o.id) { lastWrite = Date.now(); cReq("orders/" + o.id + "/status", "PUT", s).then(() => toast("تم تحديث الحالة ✓")).catch(() => toast("تعذّر تحديث الحالة في السحابة")); }
+}
+function clearOrders() {
+  if (!confirm("هل تريد مسح سجل الأوردرات بالكامل؟")) return;
+  ordersLog = []; localStorage.setItem(KEYS.ORDERS, "[]"); knownOrders = 0;
+  if (cloudUrl) { lastWrite = Date.now(); cReq("orders", "DELETE").catch(() => toast("تعذّر المسح من السحابة")); }
+  renderOrders();
+}
 function exportOrdersCSV() {
   const rows = [["رقم الأوردر", "الوقت", "النوع", "العميل", "الهاتف", "التفاصيل", "الأصناف", "الإجمالي", "الحالة"]];
   ordersLog.forEach(o => rows.push([o.orderNumber, q(o.time), q(o.orderType), q(o.name), q(o.phone), q(o.address), q(o.itemsSummary), o.total, q(o.status || "جديد")]));
@@ -599,6 +744,7 @@ function loadSettingsForm() {
   $("setFee").value = settings.deliveryFee ?? 20; $("setFree").value = settings.freeDeliveryThreshold ?? 200;
   $("setLogo").value = settings.storeLogo || ""; $("logoPv").src = settings.storeLogo || ""; $("setPass").value = settings.adminPassword || "1234";
   $("setFolder").checked = settings.imageFolder !== false;
+  $("setCloud").value = cloudUrl; custLinkUpdate();
 }
 function uploadLogo(ev) {
   const f = ev.target.files[0]; if (!f) return;
@@ -637,6 +783,8 @@ function importMenuCSV(ev) {
   };
   r.readAsText(f, "UTF-8"); ev.target.value = "";
 }
+
+if (cloudUrl) { cloudStatus("☁️ متصلة…", true); startCloudPoll(); schedulePush(); }
 </script>
 </body>
 </html>
