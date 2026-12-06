@@ -21,10 +21,6 @@ button{cursor:pointer}
 .ph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s}
 .ph img.on{opacity:1}
 
-/* اسم المصور (شرط Unsplash) */
-.credit{position:absolute;bottom:8px;inset-inline-end:8px;z-index:3;font-size:10px;line-height:1.5;background:rgba(0,0,0,.55);color:#fff;padding:1px 8px;border-radius:99px;max-width:64%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.credit a{color:#fff;text-decoration:underline}
-.credit.top{bottom:auto;top:8px}
 /* زر وضع الصور السريع في الإدارة */
 .quick-img-btn{position:absolute;top:10px;inset-inline-start:10px;z-index:5;background:rgba(23,18,15,.88);color:var(--sun);border:1px solid rgba(255,183,3,.45);border-radius:99px;padding:4px 10px;font-size:11.5px;font-weight:800;display:none;align-items:center;gap:4px;box-shadow:0 4px 12px rgba(0,0,0,.35)}
 .quick-img-btn:hover{background:var(--chili);color:#fff;border-color:var(--chili)}
@@ -269,20 +265,26 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--chili)}
 </div>
 
 <script>
-/* ===== السحابة: رابط قاعدة بيانات Firebase Realtime Database ===== */
-const CLOUD_DEFAULT = "https://moazres-f7852-default-rtdb.europe-west1.firebasedatabase.app"; // يمكنك وضع رابط Firebase هنا مباشرة أو من داخل لوحة الإدارة
-function getCloudUrl() {
-  let u = "";
+/* ===== السحابة: Supabase ===== */
+const SB_URL_DEFAULT = "https://hxxajoeqoshitrgxfrcg.supabase.co";
+const SB_KEY_DEFAULT = ""; // ضع مفتاح Publishable key الكامل هنا أو من لوحة الإدارة
+
+function getCloudConfig() {
+  let url = "", key = "";
   try {
-    const p = new URLSearchParams(location.search).get("cloud");
-    if (p) localStorage.setItem("enjoy_cloud_url", p);
-    u = localStorage.getItem("enjoy_cloud_url") || "";
+    const qp = new URLSearchParams(location.search);
+    if (qp.get("sb_url")) localStorage.setItem("enjoy_sb_url", qp.get("sb_url"));
+    if (qp.get("sb_key")) localStorage.setItem("enjoy_sb_key", qp.get("sb_key"));
+    url = localStorage.getItem("enjoy_sb_url") || "";
+    key = localStorage.getItem("enjoy_sb_key") || "";
   } catch (e) {}
-  u = (u || CLOUD_DEFAULT).trim().replace(/\.json$/, "").replace(/\/+$/, "");
-  if (u && !/^https?:\/\//.test(u)) u = "https://" + u;
-  return u;
+  url = (url || SB_URL_DEFAULT).trim().replace(/\/+$/, "");
+  if (url && !/^https?:\/\//.test(url)) url = "https://" + url;
+  key = (key || SB_KEY_DEFAULT).trim();
+  return { url, key };
 }
-let CLOUD = getCloudUrl();
+let { url: SB_URL, key: SB_KEY } = getCloudConfig();
+let CLOUD = Boolean(SB_URL && SB_KEY);
 
 const KEYS = {
   MENU: "enjoy_app_menu_v4",
@@ -475,8 +477,6 @@ async function resolveSrc(ref) {
   return "";
 }
 
-const unsplashCredit = (i, cls = "") => (i.credit && isUnsplash(i.image))
-  ? `<span class="credit ${cls}" dir="ltr" onclick="event.stopPropagation()">Photo by <a href="${esc(i.credit.url)}${i.credit.url.includes("?") ? "&" : "?"}utm_source=enjoy_menu&utm_medium=referral" target="_blank" rel="noopener">${esc(i.credit.name)}</a> on <a href="https://unsplash.com/?utm_source=enjoy_menu&utm_medium=referral" target="_blank" rel="noopener">Unsplash</a></span>` : "";
 const photoHtml = (it, cls = "", inner = "") =>
   `<div class="ph ${cls}" style="--h:${hueOf(it.category)}"><span class="fb">${esc((settings.restaurantName||"E").trim().charAt(0).toUpperCase())}</span><img data-pid="${it.id}" alt="${esc(it.name)}">${inner}</div>`;
 const io = ("IntersectionObserver" in window) ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); loadPhoto(e.target); } }), { rootMargin: "300px" }) : null;
@@ -486,28 +486,19 @@ function hydratePhotos(root = document) {
 async function loadPhoto(img) {
   const it = menuItems.find(x => String(x.id) === img.dataset.pid);
   if (!it) return img.remove();
-  let s = (it.image && !isBadImg(it.image)) ? await resolveSrc(it.image) : "";
+  let s = it.image ? await resolveSrc(it.image) : "";
   if (!s) s = await autoImage(it);
   if (!s) return img.remove();
-  /* الصور الصغيرة جداً (الواجهة والسلة) لا تعرض صور Unsplash لأن نسب المصور لا تتسع فيها */
-  if (it.credit && isUnsplash(it.image) && img.closest(".nocredit")) return img.remove();
   img.onerror = () => img.remove();
   img.onload = () => img.classList.add("on");
   img.src = s;
 }
 
 /* ===== الصور التلقائية للأصناف ===== */
-const AUTO_KEY = "enjoy_auto_img_v3", META_KEY = "enjoy_auto_meta_v3";
-const isUnsplash = u => /images\.unsplash\.com/.test(u || "");
-const needsImage = it => !it.image || isBadImg(it.image) || (isUnsplash(it.image) && !it.credit);
-const isBadImg = u => /wikimedia\.org|wikipedia\.org/.test(u || "");
-let rateUntil = 0;
-try { localStorage.removeItem("enjoy_auto_img_v1"); } catch (e) {}
+const AUTO_KEY = "enjoy_auto_img_v1";
 let autoMap = {};
 try { autoMap = JSON.parse(localStorage.getItem(AUTO_KEY)) || {}; } catch (e) {}
-let autoMeta = {};
-try { autoMeta = JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (e) {}
-const saveAuto = () => { try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoMap)); localStorage.setItem(META_KEY, JSON.stringify(autoMeta)); } catch (e) {} };
+const saveAuto = () => { try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoMap)); } catch (e) {} };
 const getKey = n => { try { return (localStorage.getItem(n) || "").trim(); } catch (e) { return ""; } };
 
 /* الاسم العربي ← استعلام إنجليزي للبحث (الأدق أولاً) */
@@ -521,11 +512,9 @@ const FOOD_MAP = [
   [/ألفريدو|الفريدو|نجرسكو/, "fettuccine alfredo"], [/أرابيتا/, "penne arrabbiata"], [/مكرونة/, "pasta"],
   [/كرسبي برجر/, "crispy chicken burger"], [/برجر/, "beef burger"],
   [/تشكن|دبل ميكس/, "crispy chicken sandwich"],
-  [/تومية/, "garlic dip white sauce bowl"], [/كولسلو/, "coleslaw salad bowl"], [/مخلل/, "pickled cucumbers jar"],
-  [/مياه صغيرة/, "small plastic water bottle"],
-  [/بيبسي|سفن|ميريندا/, "cola soda glass ice"], [/فانتا/, "orange soda glass"],
-  [/شويبس|أناناس/, "pineapple soda drink"], [/فيروز/, "fruit soda drink"],
-  [/ديو/, "lemon lime soda glass"], [/بريل/, "malt beverage glass"],
+  [/تومية/, "garlic sauce"], [/كولسلو/, "coleslaw salad"], [/مخلل/, "pickles"],
+  [/مياه صغيرة/, "bottled water"],
+  [/بيبسي|سفن|ميريندا|فانتا|ديو|فيروز|بريل|شويبس/, "soft drink glass ice"],
   [/ليمون نعناع/, "lemon mint juice"], [/عصير فراولة/, "strawberry juice"], [/عصير جوافة/, "guava juice"],
   [/عصير رمان/, "pomegranate juice"], [/عصير بطيخ/, "watermelon juice"], [/عصير مانجا/, "mango juice"],
   [/عصير موز/, "banana juice"],
@@ -551,17 +540,8 @@ async function fromPexels(q, k) {
   const d = await r.json(); return (d.photos && d.photos[0] && d.photos[0].src.large) || "";
 }
 async function fromUnsplash(q, k) {
-  const r = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=1&orientation=squarish&content_filter=high&client_id=${k}`);
-  if (r.status === 403 || r.status === 429) throw new Error("rate");
-  const d = await r.json();
-  const ph = d.results && d.results[0];
-  if (!ph) return null;
-  const u = ph.urls || {};
-  return {
-    url: u.raw ? u.raw + "&w=700&h=700&fit=crop&q=75" : u.small,
-    credit: { name: (ph.user && ph.user.name) || "Unsplash", url: (ph.user && ph.user.links && ph.user.links.html) || "https://unsplash.com" },
-    dl: ph.links && ph.links.download_location
-  };
+  const r = await fetch(`https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=1&orientation=squarish&client_id=${k}`);
+  const d = await r.json(); return (d.results && d.results[0] && d.results[0].urls.small) || "";
 }
 async function fromCommons(q) {
   const u = `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=10&gsrsearch=${encodeURIComponent(q + " filetype:bitmap")}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640`;
@@ -585,63 +565,15 @@ function queueTask(fn) {
     running < 3 ? run() : waiting.push(run);
   });
 }
-let autoPushT = null, autoPushPending = false;
-/* حفظ تلقائي: عند جلب صورة والمدير مفعّل، تُثبَّت في المنيو وتُرفع للسحابة بدون أي زر */
-function queueAutoSave(it, url) {
-  if (!url || !document.body.classList.contains("admin-unlocked")) return;
-  const m = menuItems.find(x => x.id === it.id);
-  if (!m || !needsImage(m)) return;
-  m.image = url;
-  const meta = autoMeta[it.id] || {};
-  if (meta.credit) m.credit = meta.credit; else delete m.credit;
-  triggerDownload(it.id);
-  saveLocalAll();
-  if (!CLOUD) return;
-  autoPushPending = true;
-  clearTimeout(autoPushT);
-  autoPushT = setTimeout(async () => {
-    try { await cloudPushMenuAndSettings(); } finally { autoPushPending = false; }
-  }, 3000);
-}
-function triggerDownload(id) {
-  const meta = autoMeta[id], uk = getKey("enjoy_unsplash_key");
-  if (!meta || !meta.dl || meta.dlDone || !uk) return;
-  meta.dlDone = true; saveAuto();
-  fetch(meta.dl + (meta.dl.includes("?") ? "&" : "?") + "client_id=" + uk).catch(() => {});
-}
-let autoFilling = false;
-async function autoFillMissing() {
-  if (autoFilling || (!getKey("enjoy_pexels_key") && !getKey("enjoy_unsplash_key"))) return;
-  autoFilling = true;
-  try {
-    let n = 0;
-    for (const it of [...menuItems]) {
-      if (!needsImage(it)) continue;
-      if (rateUntil > Date.now()) break;
-      if (await autoImage(it)) n++;
-    }
-    if (n) toast(`تم حفظ ${n} صورة تلقائياً ✓`);
-    if (rateUntil > Date.now()) toast("وصلنا حد Unsplash، سيُكمل الباقي تلقائياً عند فتح الإدارة بعد ساعة");
-  } finally { autoFilling = false; }
-}
-
 function autoImage(it) {
-  if (autoMap[it.id] && autoMeta[it.id]) { queueAutoSave(it, autoMap[it.id]); return Promise.resolve(autoMap[it.id]); }
-  const pk = getKey("enjoy_pexels_key"), uk = getKey("enjoy_unsplash_key");
-  if (!pk && !uk) return Promise.resolve("");           /* بدون مفتاح لا نجلب صوراً عشوائية خاطئة */
-  if (rateUntil > Date.now()) return Promise.resolve(""); /* وصلنا حد الطلبات: نعيد المحاولة لاحقاً */
+  if (autoMap[it.id]) return Promise.resolve(autoMap[it.id]);
   return pending[it.id] || (pending[it.id] = queueTask(async () => {
-    const q = queryFor(it);
+    const q = queryFor(it), pk = getKey("enjoy_pexels_key"), uk = getKey("enjoy_unsplash_key");
     let url = "";
-    let meta = {};
     if (pk) { try { url = await fromPexels(q, pk); } catch (e) {} }
-    if (!url && uk) {
-      try {
-        const r = await fromUnsplash(q, uk);
-        if (r && r.url) { url = r.url; meta = { credit: r.credit, dl: r.dl }; }
-      } catch (e) { if (e.message === "rate") rateUntil = Date.now() + 3600e3; }
-    }
-    if (url) { autoMap[it.id] = url; autoMeta[it.id] = meta; saveAuto(); queueAutoSave(it, url); }
+    if (!url && uk) { try { url = await fromUnsplash(q, uk); } catch (e) {} }
+    if (!url) { try { url = await fromCommons(q); } catch (e) {} }
+    if (url) { autoMap[it.id] = url; saveAuto(); }
     delete pending[it.id];
     return url;
   }));
@@ -652,31 +584,23 @@ async function persistAutoImages() {
   toast("جاري جلب الصور وتثبيتها...");
   let n = 0;
   for (const it of menuItems) {
-    if (!needsImage(it)) continue;
-    if (rateUntil > Date.now()) break;
+    if (it.image) continue;
     const u = await autoImage(it);
-    if (u) {
-      it.image = u; n++;
-      const meta = autoMeta[it.id] || {};
-      if (meta.credit) it.credit = meta.credit; else delete it.credit;
-      triggerDownload(it.id);
-    } else if (isBadImg(it.image)) it.image = "";
+    if (u) { it.image = u; n++; }
   }
   saveLocalAll(); renderAll();
   if (CLOUD) cloudPushMenuAndSettings();
-  const left = menuItems.filter(needsImage).length;
-  toast(left ? `تم تثبيت ${n} صورة، متبقي ${left} — أعد الضغط بعد ساعة` : `تم تثبيت ${n} صورة ✓`);
+  toast(`تم تثبيت ${n} صورة ✓`);
 }
 function refetchAutoImages() {
-  autoMap = {}; autoMeta = {}; saveAuto();
-  menuItems.forEach(i => { if (i.image && /^https?:/.test(i.image) && /pexels|unsplash|wikimedia/.test(i.image)) { i.image = ""; delete i.credit; } });
+  autoMap = {}; saveAuto();
+  menuItems.forEach(i => { if (i.image && /^https?:/.test(i.image) && /pexels|unsplash|wikimedia/.test(i.image)) i.image = ""; });
   saveLocalAll(); renderAll(); toast("تمت إعادة جلب الصور");
 }
 function saveImgKeys() {
   localStorage.setItem("enjoy_pexels_key", $("k_pexels").value.trim());
   localStorage.setItem("enjoy_unsplash_key", $("k_unsplash").value.trim());
   toast("تم حفظ المفاتيح ✓");
-  autoFillMissing();
 }
 
 let settings = loadSettings();
@@ -698,7 +622,6 @@ function revealAdminBtn() {
   if (btn.style.display !== "inline-block") {
     btn.style.display = "inline-block";
     toast("تم فتح صلاحيات الإدارة ووضع الصور 🔓🖼️");
-    setTimeout(autoFillMissing, 1500);
   }
 }
 function onSearchInput() {
@@ -744,16 +667,15 @@ async function saveItemImage(id, dataUrl) {
       img.src = dataUrl;
     });
     if ($("adminModal").style.display === "flex" && currentAdmTab === "items" && $("admItemsList")) filterAdmItems();
-    if (!CLOUD) { toast("⚠️ حُفظت على هذا الجهاز فقط — اربط السحابة ليراها العملاء"); return; }
+    if (!CLOUD) { toast("⚠️ حُفظت على هذا الجهاز فقط — أدخل مفتاح Supabase في الإعدادات ليراها العملاء"); return; }
     let ok = false;
     for (let t = 0; t < 3 && !ok; t++) {
       try {
-        const r = await fetch(cu("images/" + imgKey), { method: "PUT", body: JSON.stringify(dataUrl) });
-        ok = r.ok;
+        ok = await sbPutImage(imgKey, dataUrl);
       } catch (e) {}
     }
     if (ok) ok = await cloudPushMenuAndSettings();
-    toast(ok ? "تم حفظ الصورة تلقائياً وستظهر لكل العملاء ✓" : "⚠️ تعذر الرفع للسحابة — تحقق من الرابط وصلاحيات Firebase");
+    toast(ok ? "تم حفظ الصورة تلقائياً في Supabase وستظهر لكل العملاء ✓" : "⚠️ تعذر الرفع إلى Supabase — تحقق من المفتاح وجدول enjoy_store");
   } finally { cloudBusy--; }
 }
 async function handleQuickPhoto(input) {
@@ -806,14 +728,14 @@ function loadSavedCustomerInfo() {
 function renderAll() { renderHero(); renderPopular(); renderCategories(); renderMenu(); }
 function popular() { const a = avail(); const p = a.filter(i => i.badge === "الأكثر طلباً"); return (p.length ? p : a).slice(0, 10); }
 function renderHero() {
-  $("heroStack").innerHTML = popular().slice(0, 3).map(i => photoHtml(i, "nocredit")).join("");
+  $("heroStack").innerHTML = popular().slice(0, 3).map(i => photoHtml(i)).join("");
   hydratePhotos($("heroStack"));
 }
 function renderPopular() {
   const p = popular();
   $("popSec").style.display = p.length ? "" : "none";
   $("popRail").innerHTML = p.map(i => `
-    <div class="pop" onclick="openItem(${i.id})">${photoHtml(i, "", unsplashCredit(i, "top"))}
+    <div class="pop" onclick="openItem(${i.id})">${photoHtml(i)}
       <div class="pi"><div><h3>${esc(i.name)}</h3><b>${i.price} ج.م</b></div>
       <span data-act="${i.id}" onclick="event.stopPropagation()">${actionHtml(i.id)}</span></div></div>`).join("");
   hydratePhotos($("popRail"));
@@ -839,7 +761,7 @@ function cardHtml(i) {
   const d = pct(i);
   const quickBtn = `<button type="button" class="quick-img-btn" onclick="triggerQuickPhoto(event, ${i.id})">🖼️ ${i.image ? "تغيير الصورة" : "وضع صورة"}</button>`;
   return `<article class="card" onclick="openItem(${i.id})">
-    ${photoHtml(i, "cph", `${quickBtn}<div class="tags">${badgeTag(i.badge)}${d ? `<span class="tag t-sale">-${d}%</span>` : ""}</div><span class="rate">★ ${esc(i.rating || "4.8")}</span>${unsplashCredit(i)}`)}
+    ${photoHtml(i, "cph", `${quickBtn}<div class="tags">${badgeTag(i.badge)}${d ? `<span class="tag t-sale">-${d}%</span>` : ""}</div><span class="rate">★ ${esc(i.rating || "4.8")}</span>`)}
     <div class="cb"><h3>${esc(i.name)}</h3><p class="cd">${esc(i.desc || "")}</p>
       <div class="cf"><div class="pr"><b>${i.price} ج.م</b>${d ? `<s>${i.oldPrice} ج.م</s>` : ""}</div>
       <span data-act="${i.id}" onclick="event.stopPropagation()">${actionHtml(i.id)}</span></div></div></article>`;
@@ -866,7 +788,7 @@ function openItem(id) {
   sheetId = id; sheetQty = 1;
   const d = pct(i);
   $("sheetBody").innerHTML = `
-    ${photoHtml(i, "sph", `<button class="xbtn" aria-label="إغلاق" onclick="closeItem()">✕</button><div class="tags" style="top:12px;inset-inline-start:60px">${badgeTag(i.badge)}</div>${unsplashCredit(i)}`)}
+    ${photoHtml(i, "sph", `<button class="xbtn" aria-label="إغلاق" onclick="closeItem()">✕</button><div class="tags" style="top:12px;inset-inline-start:60px">${badgeTag(i.badge)}</div>`)}
     <div class="sb"><h2>${esc(i.name)}</h2>
       <div class="meta"><span>★ ${esc(i.rating || "4.8")}</span><span>${esc(i.category)}</span></div>
       <p>${esc(i.desc || "")}</p>
@@ -939,7 +861,7 @@ function renderCartModal() {
   if (!cart.length) { list.innerHTML = "<p style='color:var(--mut);padding:14px 0'>لا توجد أصناف في الأوردر حاليًا.</p>"; return; }
   list.innerHTML = cart.map(c => {
     const it = menuItems.find(x => x.id === c.id) || { id: c.id, name: c.name, category: "" };
-    return `<div class="ci">${photoHtml(it, "nocredit")}<div class="t"><strong>${esc(c.name)}</strong><br/><small>${c.price} × ${c.qty} = ${c.price * c.qty} ج.م</small></div>
+    return `<div class="ci">${photoHtml(it)}<div class="t"><strong>${esc(c.name)}</strong><br/><small>${c.price} × ${c.qty} = ${c.price * c.qty} ج.م</small></div>
       <div class="step"><button onclick="changeQty(${c.id},-1)">−</button><b>${c.qty}</b><button onclick="changeQty(${c.id},1)">+</button></div></div>`;
   }).join("");
   hydratePhotos(list);
@@ -1042,7 +964,7 @@ function setOrderStatus(idx, st) {
   if (!orders[idx]) return;
   orders[idx].status = st;
   localStorage.setItem(KEYS.ORDERS, JSON.stringify(orders));
-  if (CLOUD) fetch(cu("orders/" + orders[idx].id), { method: "PUT", body: JSON.stringify(orders[idx]) }).catch(()=>{});
+  if (CLOUD) cloudSendOrder(orders[idx]).catch(()=>{});
   renderAdmOrders($("admBody"));
   toast("تم تحديث حالة الأوردر");
 }
@@ -1051,7 +973,7 @@ function deleteOrder(idx) {
   let orders = JSON.parse(localStorage.getItem(KEYS.ORDERS)) || [];
   const del = orders.splice(idx, 1)[0];
   localStorage.setItem(KEYS.ORDERS, JSON.stringify(orders));
-  if (CLOUD && del) fetch(cu("orders/" + del.id), { method: "DELETE" }).catch(()=>{});
+  if (CLOUD && del) cloudDeleteOrder(del.id).catch(()=>{});
   renderAdmOrders($("admBody"));
 }
 async function pullCloudOrders() {
@@ -1227,7 +1149,7 @@ async function saveAdmItem() {
     imageRef = "idb:" + imgKey;
     urlCache[imageRef] = pendingFormImage;
     if (CLOUD) {
-      try { await fetch(cu("images/" + imgKey), { method: "PUT", body: JSON.stringify(pendingFormImage) }); } catch (e) {}
+      try { await sbPutImage(imgKey, pendingFormImage); } catch (e) {}
     }
   } else if (urlVal) {
     imageRef = urlVal;
@@ -1345,29 +1267,33 @@ function delAdmExtra(i) {
   renderAdmCats($("admBody"));
 }
 
-/* 4. تبويب الإعدادات وربط السحابة */
+/* 4. تبويب الإعدادات وربط السحابة (Supabase) */
 function renderAdmSettings(box) {
   box.innerHTML = `
     <div class="adm-box">
-      <strong>☁️ ربط الصفحة بالسحابة (Firebase Realtime Database)</strong>
+      <strong>☁️ ربط الصفحة بالسحابة (Supabase)</strong>
       <p style="font-size:12.5px;color:var(--mut);margin-top:4px">
-        الصق رابط قاعدة بيانات Firebase هنا لتتزامن التعديلات والصور والأوردرات تلقائيًا بين جميع الأجهزة والعملاء.
+        أدخل Project URL ومفتاح Publishable key من مشروعك في Supabase لتتزامن التعديلات والصور والأوردرات تلقائيًا بين جميع الأجهزة والعملاء.
       </p>
-      <input id="s_cloud" dir="ltr" value="${esc(CLOUD)}" placeholder="https://your-project-default-rtdb.firebaseio.com" />
+      <label class="adm-lbl">Project URL</label>
+      <input id="s_sb_url" dir="ltr" value="${esc(SB_URL)}" placeholder="https://hxxajoeqoshitrgxfrcg.supabase.co" />
+      <label class="adm-lbl">Publishable key (أو anon public key)</label>
+      <input id="s_sb_key" dir="ltr" value="${esc(SB_KEY)}" placeholder="sb_publishable_..." />
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="adm-btn grn" onclick="saveCloudLink()">حفظ الرابط والربط بالسحابة</button>
+        <button class="adm-btn grn" onclick="saveCloudLink()">حفظ البيانات والربط بالسحابة</button>
         <button class="adm-btn sec" onclick="cloudPushAll()">⬆️ رفع كل البيانات والصور للسحابة</button>
         <button class="adm-btn sec" onclick="cloudPull(true)">⬇️ سحب البيانات من السحابة</button>
       </div>
       <div class="cloud-status" id="cloudStatusTxt">
-        الحالة: ${CLOUD ? "🟢 مربوط بالسحابة (" + esc(CLOUD) + ")" : "⚪ يعمل محليًا فقط (غير مربوط بسحابة)"}
+        الحالة: ${CLOUD ? "🟢 مربوط بـ Supabase (" + esc(SB_URL) + ")" : "⚪ يعمل محليًا فقط (أدخل Publishable key للربط)"}
       </div>
     </div>
 
     <div class="adm-box">
       <strong>🪄 الصور التلقائية الاحترافية</strong>
       <p style="font-size:12.5px;color:var(--mut);margin-top:4px">
-        ضع مفتاح Unsplash في الخانة الثانية (Pexels متوقف حالياً). بدون مفتاح لا تُجلب صور تلقائية، ويمكنك رفع صورك بزر 🖼️.</p>
+        ضع مفتاح Pexels المجاني (من pexels.com/api) للحصول على أفضل جودة. بدونه تُستخدم صور Wikimedia.
+      </p>
       <input id="k_pexels" dir="ltr" value="${esc(getKey('enjoy_pexels_key'))}" placeholder="Pexels API Key" />
       <input id="k_unsplash" dir="ltr" value="${esc(getKey('enjoy_unsplash_key'))}" placeholder="Unsplash Access Key (اختياري)" />
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1404,59 +1330,114 @@ function saveGeneralSettings() {
 }
 
 function saveCloudLink() {
-  let u = $("s_cloud").value.trim().replace(/\.json$/, "").replace(/\/+$/, "");
+  let u = $("s_sb_url").value.trim().replace(/\/+$/, "");
   if (u && !/^https?:\/\//.test(u)) u = "https://" + u;
-  localStorage.setItem("enjoy_cloud_url", u);
-  CLOUD = u;
+  const k = $("s_sb_key").value.trim();
+  localStorage.setItem("enjoy_sb_url", u);
+  localStorage.setItem("enjoy_sb_key", k);
+  SB_URL = u;
+  SB_KEY = k;
+  CLOUD = Boolean(SB_URL && SB_KEY);
   renderAdmSettings($("admBody"));
   if (CLOUD) {
     cloudStart();
-    toast("تم الربط بالسحابة بنجاح ☁️");
+    toast("تم الربط مع Supabase بنجاح ☁️");
   } else {
     toast("تم إلغاء ربط السحابة");
   }
 }
 
-/* ===== دوال المزامنة مع السحابة (Firebase) ===== */
-const cu = p => `${CLOUD}/${p}.json`;
-async function cget(p) {
-  const r = await fetch(cu(p), { cache: "no-store" });
-  if (!r.ok) throw new Error(r.status);
-  return r.json();
+/* ===== دوال المزامنة مع السحابة (Supabase REST API) ===== */
+function sbHeaders(extra = {}) {
+  return {
+    "Content-Type": "application/json",
+    "apikey": SB_KEY,
+    "Authorization": "Bearer " + SB_KEY,
+    ...extra
+  };
 }
+
+async function sbGet(key) {
+  if (!CLOUD) return null;
+  const url = `${SB_URL}/rest/v1/enjoy_store?key=eq.${encodeURIComponent(key)}&select=value`;
+  const r = await fetch(url, { headers: sbHeaders(), cache: "no-store" });
+  if (!r.ok) throw new Error("Supabase GET failed: " + r.status);
+  const rows = await r.json();
+  return rows && rows[0] ? rows[0].value : null;
+}
+
+async function sbSet(key, value) {
+  if (!CLOUD) return false;
+  const url = `${SB_URL}/rest/v1/enjoy_store?on_conflict=key`;
+  const r = await fetch(url, {
+    method: "POST",
+    headers: sbHeaders({ "Prefer": "resolution=merge-duplicates,return=minimal" }),
+    body: JSON.stringify([{ key, value, updated_at: new Date().toISOString() }])
+  });
+  return r.ok;
+}
+
+async function sbPutImage(imgKey, dataUrl) {
+  const imgsObj = (await sbGet("images")) || {};
+  imgsObj[imgKey] = dataUrl;
+  return await sbSet("images", imgsObj);
+}
+
+async function cget(p) {
+  if (p.startsWith("orders/")) {
+    const id = p.slice("orders/".length);
+    const ordersObj = (await sbGet("orders")) || {};
+    return ordersObj[id] || null;
+  }
+  if (p.startsWith("images/")) {
+    const imgKey = p.slice("images/".length);
+    const imgsObj = (await sbGet("images")) || {};
+    return imgsObj[imgKey] || null;
+  }
+  return await sbGet(p);
+}
+
 async function cloudPushMenuAndSettings() {
   if (!CLOUD) return false;
   cloudBusy++;
   try {
-    const rs = await Promise.all([
-      fetch(cu("menu"), { method: "PUT", body: JSON.stringify(menuItems) }),
-      fetch(cu("settings"), { method: "PUT", body: JSON.stringify(settings) })
+    const [okMenu, okSet] = await Promise.all([
+      sbSet("menu", menuItems),
+      sbSet("settings", settings)
     ]);
-    return rs.every(r => r.ok);
+    return Boolean(okMenu && okSet);
   } catch (e) { return false; }
   finally { cloudBusy--; }
 }
+
 async function cloudPushAll() {
-  if (!CLOUD) return alert("أدخل رابط السحابة أولاً في تبويب (الإعدادات والسحابة).");
-  toast("جاري الرفع للسحابة...");
+  if (!CLOUD) return alert("أدخل Project URL ومفتاح Publishable key أولاً في تبويب (الإعدادات والسحابة).");
+  toast("جاري الرفع إلى Supabase...");
   try {
-    await cloudPushMenuAndSettings();
+    const okBase = await cloudPushMenuAndSettings();
+    if (!okBase) throw new Error("Failed pushing menu/settings");
+    const imgsObj = (await sbGet("images")) || {};
     for (const it of menuItems) {
       if (it.image && it.image.startsWith("idb:")) {
-        const b = await idbGet(it.image.slice(4));
+        const imgKey = it.image.slice(4);
+        const b = await idbGet(imgKey);
         if (typeof b === "string") {
-          await fetch(cu("images/" + it.image.slice(4)), { method: "PUT", body: JSON.stringify(b) });
+          imgsObj[imgKey] = b;
         }
       }
     }
-    toast("تمت مزامنة كافة البيانات والصور للسحابة ✓");
-  } catch (e) { alert("حدث خطأ أثناء الرفع للسحابة. تأكد من صحة الرابط وصلاحيات الكتابة."); }
+    const okImgs = await sbSet("images", imgsObj);
+    if (!okImgs) throw new Error("Failed pushing images");
+    toast("تمت مزامنة كافة البيانات والصور مع Supabase ✓");
+  } catch (e) {
+    alert("حدث خطأ أثناء الرفع إلى Supabase. تأكد من إنشاء جدول enjoy_store وصحة المفتاح.");
+  }
 }
 
 async function cloudPull(manual = false) {
-  if (!CLOUD || cloudBusy || autoPushPending) return;
+  if (!CLOUD || cloudBusy) return;
   try {
-    const [mr, sr] = await Promise.all([cget("menu"), cget("settings")]);
+    const [mr, sr] = await Promise.all([sbGet("menu"), sbGet("settings")]);
     let ch = false;
     const parsedMenu = typeof mr === "string" ? JSON.parse(mr) : mr;
     const parsedSettings = typeof sr === "string" ? JSON.parse(sr) : sr;
@@ -1472,13 +1453,23 @@ async function cloudPull(manual = false) {
       ch = true;
     }
     if (ch) { renderAll(); renderCartModal(); updateCartSummary(); }
-    if (manual) toast("تم تحديث البيانات من السحابة ✓");
-  } catch (e) { if (manual) toast("تعذر السحب من السحابة"); }
+    if (manual) toast("تم تحديث البيانات من Supabase ✓");
+  } catch (e) { if (manual) toast("تعذر السحب من Supabase"); }
 }
 
 async function cloudSendOrder(o) {
   try {
-    await fetch(cu("orders/" + o.id), { method: "PUT", body: JSON.stringify(o) });
+    const ordersObj = (await sbGet("orders")) || {};
+    ordersObj[o.id] = o;
+    await sbSet("orders", ordersObj);
+  } catch (e) {}
+}
+
+async function cloudDeleteOrder(orderId) {
+  try {
+    const ordersObj = (await sbGet("orders")) || {};
+    delete ordersObj[orderId];
+    await sbSet("orders", ordersObj);
   } catch (e) {}
 }
 
